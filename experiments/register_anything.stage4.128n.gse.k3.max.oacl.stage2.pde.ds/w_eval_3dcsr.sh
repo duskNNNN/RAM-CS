@@ -8,16 +8,16 @@
 #   [table] 汇总成 repro_3dcsr_table.md
 #
 # 用法：
-#   ./eval_3dcsr.sh                 # 全流程（已有 cache 自动跳过）
-#   ./eval_3dcsr.sh test           # 只生成 cache
-#   ./eval_3dcsr.sh eval           # 只评估（要求 cache 已存在）
-#   ./eval_3dcsr.sh table          # 只重新汇总
-#   FORCE_TEST=1 ./eval_3dcsr.sh   # 强制重跑推理
-#   STRICT=1 ./eval_3dcsr.sh eval  # 主 RR 也用统一严格口径 (RRE<5, RTE<0.1m)
-#   CUDA_VISIBLE_DEVICES=1 ./eval_3dcsr.sh
-#   CKPT=/abs/path/to/xxx.pth ./eval_3dcsr.sh
-#   METHOD=ransac ./eval_3dcsr.sh eval
-#   NUM_CORRS=5000 ./eval_3dcsr.sh eval
+#   ./w_eval_3dcsr.sh                 # 全流程（已有 cache 自动跳过）
+#   ./w_eval_3dcsr.sh test           # 只生成 cache
+#   ./w_eval_3dcsr.sh eval           # 只评估（要求 cache 已存在）
+#   ./w_eval_3dcsr.sh table          # 只重新汇总
+#   FORCE_TEST=1 ./w_eval_3dcsr.sh   # 强制重跑推理
+#   STRICT=1 ./w_eval_3dcsr.sh eval  # 主 RR 也用统一严格口径 (RRE<5, RTE<0.1m)
+#   CUDA_VISIBLE_DEVICES=1 ./w_eval_3dcsr.sh
+#   CKPT=/abs/path/to/xxx.pth ./w_eval_3dcsr.sh
+#   METHOD=ransac ./w_eval_3dcsr.sh eval
+#   NUM_CORRS=5000 ./w_eval_3dcsr.sh eval
 #
 # 注意：--checkpoint 必须是绝对路径（BaseTester 会把它拼到 cfg.exp.checkpoint_dir 上）。
 # 所有写入落在 output/ 下（已被 .gitignore 忽略），不碰 data/，也不改 eval_all_w_real.sh。
@@ -99,7 +99,15 @@ import os, re
 out = os.environ["OUT"]
 log = os.path.join(out, "logs")
 ansi = re.compile(r"\x1b\[[0-9;]*m")
-ref = {"3DCSR-L": ("kinect_lidar_inv", 154), "3DCSR-S": ("kinect_sfm_inv", 32)}
+
+# arXiv:2610.28821v1 Table 10 (appendix): IR / RR in percent
+PAPER = {
+    "GeoTrans":  {"3DCSR-S": (40.2, 84.4), "3DCSR-L": (3.4, 9.1)},
+    "Cross-PCR": {"3DCSR-S": (89.4, 93.8), "3DCSR-L": (35.5, 66.7)},
+    "RAM":       {"3DCSR-S": (44.9, 90.6), "3DCSR-L": (13.3, 42.9)},
+}
+SUBSET = {"3DCSR-L": ("kinect_lidar_inv", 154, "LiDAR"),
+          "3DCSR-S": ("kinect_sfm_inv", 32, "SfM")}
 
 def text(p):
     return ansi.sub("", open(p, errors="ignore").read()) if os.path.isfile(p) else ""
@@ -108,21 +116,68 @@ def last(s, key):
     hits = re.findall(r"(?<![A-Za-z])%s:\s*([0-9]*\.?[0-9]+)" % re.escape(key), s)
     return float(hits[-1]) if hits else None
 
+repro = {}
+for b in ("3DCSR-L", "3DCSR-S"):
+    s = text(os.path.join(log, "repro_3dcsr_eval_%s.log" % b))
+    repro[b] = {k: last(s, k) for k in ("IR", "RR", "RR@0.1m", "RRE", "RTE")}
+
+def pct(x):
+    return None if x is None else x * 100
+
+def f(x, nd=1):
+    return "-" if x is None else ("%.*f" % (nd, x))
+
 lines = [
-    "# 3DCSR cross-source evaluation",
+    "# 3DCSR cross-source evaluation: paper Table 10 vs reproduction",
+    "",
+    "Checkpoint: `weights/register_anything.pth` (official hybrid weights); "
+    "evaluation: `eval_scene_w_3dcsr.py` (LGR, official 3DCSR thresholds).",
+    "",
+    "## 1. Reproduction detail",
     "",
     "| Benchmark | subset | #pairs | IR (%) | RR (%) | RR@0.1m (%) | RRE (deg) | RTE (m) |",
     "| :-- | :-- | --: | --: | --: | --: | --: | --: |",
 ]
-for b, (subset, n) in ref.items():
-    s = text(os.path.join(log, "repro_3dcsr_eval_%s.log" % b))
-    ir, rr, rr01, rre, rte = (last(s, k) for k in ("IR", "RR", "RR@0.1m", "RRE", "RTE"))
-    def f(x, pct=False):
-        return "-" if x is None else ("%.1f" % (x * 100) if pct else "%.3f" % x)
+for b, (subset, n, _) in SUBSET.items():
+    r = repro[b]
     lines.append("| %s | %s | %d | %s | %s | %s | %s | %s |" %
-                 (b, subset, n, f(ir, True), f(rr, True), f(rr01, True), f(rre), f(rte)))
-lines += ["", "Thresholds: IR radius 0.1 m; main RR: RRE<15 deg & RTE<0.3 m (official config);",
-          "RR@0.1m: RRE<5 deg & RTE<0.1 m (unified strict metric). STRICT=1 switches main RR to strict.", ""]
+                 (b, subset, n, f(pct(r["IR"])), f(pct(r["RR"])), f(pct(r["RR@0.1m"])),
+                  f(r["RRE"], 3), f(r["RTE"], 3)))
+lines += [
+    "",
+    "## 2. RAM: paper Table 10 vs reproduced",
+    "",
+    "| Subset (paper column) | IR paper (%) | IR repro (%) | delta | RR paper (%) | RR repro (%) | delta |",
+    "| :-- | --: | --: | --: | --: | --: | --: |",
+]
+for b, (_, _, col) in SUBSET.items():
+    pir, prr = PAPER["RAM"][b]
+    rir, rrr = pct(repro[b]["IR"]), pct(repro[b]["RR"])
+    lines.append("| %s (%s) | %.1f | %s | %+.1f | %.1f | %s | %+.1f |" %
+                 (col, b, pir, f(rir), (rir - pir) if rir is not None else 0.0,
+                  prr, f(rrr), (rrr - prr) if rrr is not None else 0.0))
+lines += [
+    "",
+    "## 3. Paper Table 10 (full; baselines are paper numbers, not reproduced here)",
+    "",
+    "| Model | SfM IR (%) | SfM RR (%) | LiDAR IR (%) | LiDAR RR (%) |",
+    "| :-- | --: | --: | --: | --: |",
+]
+for m in ("GeoTrans", "Cross-PCR", "RAM"):
+    s_ir, s_rr = PAPER[m]["3DCSR-S"]
+    l_ir, l_rr = PAPER[m]["3DCSR-L"]
+    lines.append("| %s | %.1f | %.1f | %.1f | %.1f |" % (m, s_ir, s_rr, l_ir, l_rr))
+lines.append("| RAM (reproduced) | %s | %s | %s | %s |" %
+             (f(pct(repro["3DCSR-S"]["IR"])), f(pct(repro["3DCSR-S"]["RR"])),
+              f(pct(repro["3DCSR-L"]["IR"])), f(pct(repro["3DCSR-L"]["RR"]))))
+lines += [
+    "",
+    "Thresholds: IR radius 0.1 m; main RR: RRE<15 deg & RTE<0.3 m (official config / 3DCSR community);",
+    "RR@0.1m: RRE<5 deg & RTE<0.1 m (unified strict metric). STRICT=1 switches main RR to strict.",
+    "Paper values: arXiv:2610.28821v1 Table 10 (appendix), RAM row; GeoTrans/Cross-PCR rows are",
+    "quoted from the 3DCSR community and were not re-run here.",
+    "",
+]
 p = os.path.join(out, "repro_3dcsr_table.md")
 open(p, "w").write("\n".join(lines))
 print("\n".join(lines))
