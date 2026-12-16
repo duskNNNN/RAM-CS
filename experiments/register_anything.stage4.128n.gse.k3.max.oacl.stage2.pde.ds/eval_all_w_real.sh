@@ -154,7 +154,7 @@ def text(path):
 
 
 def last_float(s, key):
-    hits = re.findall(r"(?:^|\|\s*)%s:\s*([0-9]*\.?[0-9]+)" % key, s, re.M)
+    hits = re.findall(r"(?<![A-Za-z])%s:\s*([0-9]*\.?[0-9]+)" % key, s, re.M)
     return float(hits[-1]) if hits else None
 
 
@@ -170,7 +170,7 @@ def measure(b):
         s = text(os.path.join(log, "repro_%s.log" % b))
         # tqdm 的进度条描述也含 IR/RR（单对数值），只取 logger.success 的整epoch汇总行
         rows = [l for l in s.splitlines() if "| SUCCESS |" in l and "IR:" in l and "RR:" in l]
-        hits = [re.search(r"IR:\s*([0-9]*\.?[0-9]+)[^\n]*?RR:\s*([0-9]*\.?[0-9]+)", l) for l in rows]
+        hits = [re.search(r"(?<![A-Za-z])IR:\s*([0-9]*\.?[0-9]+)[^\n]*?RR:\s*([0-9]*\.?[0-9]+)", l) for l in rows]
         hits = [m.groups() for m in hits if m]
         if not hits:
             return None, None, "missing summary in repro_%s.log" % b
