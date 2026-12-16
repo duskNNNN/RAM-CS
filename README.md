@@ -1,4 +1,6 @@
-# Register Anything Model for Generalizable and Robust Point Cloud Registration
+# RAM-CS
+
+Cross-source generalization of Register Anything Model (RAM) — toward density-/sensor-robust point cloud registration
 
 PyTorch implementation of the paper:
 
